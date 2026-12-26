@@ -7,7 +7,7 @@ const cases={
 'linksnap':['LinkSnap','Веб-инструмент','Пользователь выбирает инструмент, создаёт короткую ссылку или конвертирует файл прямо в браузере.','Каталог инструментов, создание ссылки и конвертер изображений.','linksnap-1-oblozhka-preview.webp','Экран каталога инструментов LinkSnap'],
 'dota-lab':['Dota Lab','Тренажёр','Интерфейс соединяет статистику героев и практику: после изучения таблиц можно сыграть драфт против бота.','Главная, статистика героев и драфт против бота.','dotalab-1-oblozhka-preview.webp','Главный экран тренажёра Dota Lab']};
 let lenis=null,motion=null,cleanupLetters=()=>{},opener=null,intro=null,progressRows=[],drawn=[],raf=0,schedule=null,seen=false,panelMotion=null,panelNodes=[];
-const dialog=q('#project-info');
+const dialog=q('#project-info'),revealedProjects=new Set();
 function drawline(parent,where='bottom'){
   const e=document.createElement('span');e.className='edition-draw-line';e.dataset.edge=where;e.setAttribute('aria-hidden','true');parent.append(e);parent.classList.add('edition-line-host','edition-line-'+where);drawn.push({e,parent,where});return e
 }
@@ -41,20 +41,60 @@ function beginIntro(){
  return tl
 }
 function removeLine(e){const record=drawn.find(x=>x.e===e);if(!record)return;record.parent.classList.remove('edition-line-'+record.where);e.remove();if(!record.parent.querySelector('.edition-draw-line'))record.parent.classList.remove('edition-line-host');drawn=drawn.filter(x=>x!==record)}
+// A stable, in-flow mask gives the slide a physical edge. The native content
+// is visible until GSAP is ready; ordinary links and the themed canvas stay intact.
+function makeProjectCurtain(stage){
+ const el=q('.project-row',stage),cover=q('.cover-link',el),label=q('.format',el),title=q('h3',el),desc=q('.row-desc',el),buttons=all('.row-actions>a,.row-actions>button:not([hidden])',el);
+ const group=[el,cover,label,title,desc,...buttons];
+ const tl=window.gsap.timeline({paused:true,defaults:{ease:'power3.out'}});
+ let state='waiting';
+ const finish=()=>{if(state==='done')return;state='done';revealedProjects.add(el.id);tl.kill();clearNodes(group)};
+ const play=()=>{if(state!=='waiting')return;state='playing';tl.play()};
+ const text=(node,at)=>tl.fromTo(node,{y:9,opacity:0,clipPath:'inset(0% 0% 100% 0%)'},{y:0,opacity:1,clipPath:'inset(0% 0% 0% 0%)',duration:.43},at);
+ try{
+  mark(group);
+  tl.fromTo(el,{xPercent:-101},{xPercent:0,duration:.72,ease:'power3.inOut'},0);
+  tl.fromTo(cover,{opacity:0,clipPath:'inset(0% 100% 0% 0%)'},{opacity:1,clipPath:'inset(0% 0% 0% 0%)',duration:.58,ease:'power2.inOut'},.70);
+  text(label,.77);text(title,.86);text(desc,.97);
+  tl.fromTo(buttons,{y:6,opacity:0},{y:0,opacity:1,duration:.36,stagger:.065},1.07);
+  tl.eventCallback('onComplete',finish);
+ }catch(e){finish();throw e}
+ return {el,stage,tl,group,lines:[],finish,play,get done(){return state==='done'}};
+}
 function buildScroll(){
- const g=window.gsap;all('.selection-head,.project-row,footer').forEach(el=>{
-  const lines=el.matches('.project-row,footer')?[drawline(el,el.matches('footer')?'top':'bottom')]:[];
-  if(el.matches('.project-row:first-child')){const list=el.parentElement;lines.push(drawline(list,'top'))}
-  const group=[],cover=q('.cover-link',el),tl=g.timeline({paused:true,defaults:{ease:'none'}});
+ const g=window.gsap;
+ for(const stage of all('.project-stage')){
+  try{progressRows.push(makeProjectCurtain(stage))}catch{/* fail open: never trade a working case link for an effect */}
+ }
+ all('.selection-head,footer').forEach(el=>{
+  const lines=el.matches('footer')?[drawline(el,'top')]:[];
+  const group=[],tl=g.timeline({paused:true,defaults:{ease:'none'}});
   for(const line of lines)tl.fromTo(line,{scaleX:0},{scaleX:1,duration:.82},.02);
-  if(cover){mark([cover]);group.push(cover);tl.fromTo(cover,{clipPath:'inset(10% 12% 10% 0%)',opacity:.62},{clipPath:'inset(0% 0% 0% 0%)',opacity:1,duration:.89},0)}
-  const primary=el.matches('.project-row')?all('.row-copy .format,.row-copy h3,.row-desc,.row-actions>.solid,.row-actions>.peek,.row-actions .plus',el):el.matches('footer')?all('.brand,div>a,small',el):all('h2,p',el);
+  const primary=el.matches('footer')?all('.brand,div>a,small',el):all('h2,p',el);
   primary.forEach((e,i)=>{const a=.06+i*.066;mark([e]);group.push(e);tl.fromTo(e,{y:13,opacity:.90,clipPath:'inset(0% 0% 10% 0%)'},{y:0,opacity:1,clipPath:'inset(0% 0% 0% 0%)',duration:.71},a)});
   if(!group.length&&!lines.length){tl.kill();return}
   tl.progress(0);progressRows.push({el,tl,group,lines,p:0});
  });
- const update=()=>{raf=0;const vh=window.innerHeight;for(const row of progressRows){if(row.p>=1)continue;const rect=row.el.getBoundingClientRect();const reach=Math.min(vh*.42,Math.max(1,rect.height*.8));let now=Math.max(0,Math.min(1,(vh-rect.top)/reach));if(rect.bottom<0||document.activeElement&&row.el.contains(document.activeElement))now=1;if(Math.max(now,row.p)!==row.p){row.p=Math.max(now,row.p);row.tl.progress(row.p);if(row.p===1){row.tl.kill();clearNodes(row.group);row.lines.forEach(removeLine)}}}};
- schedule=()=>{if(!raf)raf=requestAnimationFrame(update)};window.addEventListener('scroll',schedule,{passive:true});window.addEventListener('resize',schedule,{passive:true});document.addEventListener('focusin',schedule);update();
+ const update=()=>{
+  raf=0;const vh=window.innerHeight;
+  for(const row of progressRows){
+   if(row.done||row.p>=1)continue;
+   const rect=(row.stage||row.el).getBoundingClientRect(),focused=row.el.contains(document.activeElement);
+   if(row.stage){
+    // Hash navigation, find-as-you-type focus and big scroll jumps must never
+    // leave the user waiting for a control. Otherwise complete even at rest.
+    if(revealedProjects.has(row.el.id)||focused||location.hash==='#'+row.el.id||rect.bottom<=0)row.finish();
+    else if(rect.top<vh-Math.min(32,vh*.055))row.play();
+    continue;
+   }
+   const reach=Math.min(vh*.42,Math.max(1,rect.height*.8));let now=Math.max(0,Math.min(1,(vh-rect.top)/reach));
+   if(rect.bottom<0||focused)now=1;
+   if(now>row.p){row.p=now;row.tl.progress(now);if(now===1){row.tl.kill();clearNodes(row.group);row.lines.forEach(removeLine)}}
+  }
+ };
+ schedule=()=>{if(!raf)raf=requestAnimationFrame(update)};
+ window.addEventListener('scroll',schedule,{passive:true});window.addEventListener('resize',schedule,{passive:true});
+ window.addEventListener('hashchange',schedule);document.addEventListener('focusin',schedule);update();
 }
 function clearPanel(){panelMotion?.kill();panelMotion=null;if(window.gsap)window.gsap.killTweensOf(panelNodes);clearNodes(panelNodes);panelNodes=[]}
 function revealPanel(){clearPanel();if(rm.matches||!window.gsap||!dialog?.open)return;
@@ -86,7 +126,7 @@ function start(replay=false){
   });
 }
 function stop(){
-  if(raf)cancelAnimationFrame(raf);raf=0;if(schedule){window.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);document.removeEventListener('focusin',schedule)}schedule=null;
+  if(raf)cancelAnimationFrame(raf);raf=0;if(schedule){window.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);window.removeEventListener('hashchange',schedule);document.removeEventListener('focusin',schedule)}schedule=null;
   lenis?.destroy();lenis=null;
   const nodes=all('.edition-anim');clearPanel();
   intro?.kill();intro=null;progressRows.forEach(row=>{row.tl.kill();nodes.push(...row.group)});progressRows=[];
@@ -96,7 +136,10 @@ function stop(){
   cleanupLetters();cleanupLetters=()=>{};drawn.slice().forEach(x=>removeLine(x.e));document.documentElement.classList.remove('edition-motion')
 }
 document.addEventListener('click',handleAnchor);
-document.addEventListener('focusin',e=>{if(intro&&e.target.closest?.('.mast,.spread,.feature'))intro.progress(1)});
+document.addEventListener('focusin',e=>{
+ const card=e.target.closest?.('.project-stage');if(card)progressRows.find(row=>row.stage===card)?.finish();
+ if(intro&&e.target.closest?.('.mast,.spread,.feature'))intro.progress(1)
+});
 if(dialog&&typeof dialog.showModal==='function'){
  all('[data-details]').forEach(b=>{b.hidden=false;b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-controls','project-info');b.setAttribute('aria-label','Кратко о проекте '+cases[b.closest('[data-project]').dataset.project][0]);b.addEventListener('click',()=>{const id=b.closest('[data-project]').dataset.project,d=cases[id];if(!d)return;dialog.dataset.project=id;opener=b;q('#sheet-name').textContent=d[0];q('#sheet-format').textContent=d[1];q('#sheet-summary').textContent=d[2];q('#sheet-inside').textContent=d[3];q('.sheet-image').src='assets/'+d[4];q('.sheet-image').alt=d[5];q('#sheet-link').href='case-'+id+'.html';dialog.showModal();document.documentElement.classList.add('sheet-up');lenis?.stop();dialog.scrollTop=0;q('.close',dialog).focus({preventScroll:true});revealPanel()})});
  q('.close',dialog).addEventListener('click',()=>dialog.close());

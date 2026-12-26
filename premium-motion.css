@@ -20,3 +20,10 @@ html:not(.lenis){scroll-behavior:smooth}
 .works-room footer{margin-top:clamp(48px,7vw,100px)}
 .mast nav a[aria-current="page"]{text-decoration-color:currentColor}
 @media(prefers-reduced-motion:reduce){.edition-anim{opacity:1!important;transform:none!important;clip-path:none!important}}
+
+/* Each independent stage is stationary; only its project surface enters. */
+.project-stage{margin-block:16px;min-width:0}
+.project-stage>.project-row[data-project]{margin:0}
+.edition-motion .project-stage{overflow:hidden;overflow:clip;border-radius:8px}
+@media(max-width:700px){.project-stage{margin-block:12px}}
+@media print{.project-stage,.project-stage *{transform:none!important;opacity:1!important;clip-path:none!important}}
